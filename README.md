@@ -13,7 +13,7 @@ Minimal Zsh setup (no Oh My Zsh) for macOS and Ubuntu/Linux.
 ## Setup on a new machine
 
 ```bash
-git clone git@github.com:<your-user>/dotfiles.git ~/dotfiles
+git clone https://github.com/hduc-le/dotfiles.git ~/dotfiles
 ~/dotfiles/install.sh
 ```
 
