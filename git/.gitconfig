@@ -1,0 +1,21 @@
+[init]
+	defaultBranch = main
+[pull]
+	rebase = true
+[core]
+	editor = vim
+[diff]
+	colorMoved = default
+[alias]
+	st = status
+	au = add -u
+	aa = add .
+	cm = commit
+	cmm = commit -m
+	cb = checkout -b
+	co = checkout
+	amend = commit --amend
+	lg = log --pretty=format:'%C(yellow)%h %C(green) %cr%C(red) %d%C(reset) %s%C(bold blue) <%an>%C(reset)' --abbrev-commit --graph
+	review = "!git push --set-upstream origin \"$(git rev-parse --abbrev-ref HEAD)\""
+[include]
+	path = ~/.gitconfig.local

@@ -42,9 +42,12 @@ link_file() {
 
 link_file "$DOTFILES_DIR/zsh/.zshrc" "$HOME/.zshrc"
 link_file "$DOTFILES_DIR/tmux/.tmux.conf" "$HOME/.tmux.conf"
+link_file "$DOTFILES_DIR/git/.gitconfig" "$HOME/.gitconfig"
 
-if ! command -v zsh >/dev/null 2>&1; then
-  echo "Note: zsh is not installed yet (Ubuntu: sudo apt install zsh; macOS: built-in)."
-fi
+for tool in zsh tmux fzf; do
+  if ! command -v "$tool" >/dev/null 2>&1; then
+    echo "Note: $tool is not installed yet (Ubuntu: sudo apt install $tool; macOS: brew install $tool)."
+  fi
+done
 
-echo "Done. Put machine-specific config in ~/.zshrc.local and restart your shell."
+echo "Done. Put machine-specific config in ~/.zshrc.local / ~/.gitconfig.local and restart your shell."

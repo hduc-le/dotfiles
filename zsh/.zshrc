@@ -25,15 +25,16 @@ autoload -Uz compinit && compinit -u
 bindkey "\e\e[D" backward-word
 bindkey "\e\e[C" forward-word
 
-# Prompt
-PROMPT='%F{cyan}%n@%m%f:%F{cyan}%~%f$ '
-RPROMPT='%F{245}[%D{%H:%M:%S %Z}]%f'
-
 # Common aliases
 [ -f "$HOME/dotfiles/zsh/aliases.zsh" ] && source "$HOME/dotfiles/zsh/aliases.zsh"
 
 # Machine-specific config and secrets (not tracked in git)
 [ -f "$HOME/.zshrc.local" ] && source "$HOME/.zshrc.local"
+
+# Prompt (override PROMPT_COLOR in ~/.zshrc.local, e.g. PROMPT_COLOR=yellow on remotes)
+PROMPT_COLOR="${PROMPT_COLOR:-cyan}"
+PROMPT="%F{${PROMPT_COLOR}}%n@%m%f:%F{cyan}%~%f$ "
+RPROMPT='%F{245}[%D{%H:%M:%S %Z}]%f'
 
 # Plugins (loaded last so zsh-syntax-highlighting wraps everything cleanly)
 [ -f "$HOME/dotfiles/zsh/plugins.zsh" ] && source "$HOME/dotfiles/zsh/plugins.zsh"
