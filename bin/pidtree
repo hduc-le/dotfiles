@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Display a process's ancestry chain and descendant tree."""
+"""Display a process's ancestry chain, descendant tree, and target details."""
 
 from __future__ import annotations
 
@@ -100,6 +100,19 @@ def get_ancestors(target: int, procs: dict[int, ProcInfo]) -> list[int]:
     return chain
 
 
+def collect_descendants(
+    pid: int, children: dict[int, list[int]], seen: set[int]
+) -> list[int]:
+    result: list[int] = []
+    for child in children.get(pid, []):
+        if child in seen:
+            continue
+        seen.add(child)
+        result.append(child)
+        result.extend(collect_descendants(child, children, seen))
+    return result
+
+
 def format_line(
     prefix: str,
     proc: ProcInfo,
@@ -111,15 +124,17 @@ def format_line(
 ) -> str:
     meta = f"{proc.pid} {proc.user} {proc.cpu}% {proc.mem}% {proc.etime} [{proc.stat}]"
     marker = " <-- TARGET" if is_target else ""
-    body = f"{prefix}{meta}  {proc.cmd}{marker}"
-    if not full and term_width > 20 and len(body) > term_width:
+    plain_base = f"{prefix}{meta}  {proc.cmd}"
+    cmd_text = proc.cmd
+    if not full and term_width > 20 and len(plain_base) + len(marker) > term_width:
         reserve = len(marker) + 3
-        available = max(term_width - reserve, 20)
-        base = f"{prefix}{meta}  {proc.cmd}"
-        body = f"{base[:available]}...{marker}"
+        keep = max(term_width - len(prefix) - len(meta) - 2 - reserve, 16)
+        cmd_text = f"{proc.cmd[:keep]}..."
     if is_target:
-        return colorize(body, "1;36", color)
-    return body
+        line = f"{prefix}{meta}  {cmd_text}{marker}"
+        return colorize(line, "1;36", color)
+    meta_str = colorize(meta, "2", color)
+    return f"{prefix}{meta_str}  {cmd_text}"
 
 
 def print_descendants(
@@ -160,20 +175,32 @@ def print_descendants(
         )
 
 
+def read_start_time(pid: int) -> str | None:
+    try:
+        out = subprocess.run(
+            ["ps", "-p", str(pid), "-o", "lstart="],
+            capture_output=True,
+            text=True,
+            check=False,
+        ).stdout.strip()
+    except OSError:
+        return None
+    return out or None
+
+
+def read_proc_link(path: Path) -> str | None:
+    try:
+        return os.readlink(path)
+    except PermissionError:
+        return "(permission denied)"
+    except OSError:
+        return None
+
+
 def read_cwd_and_exe(pid: int) -> tuple[str | None, str | None]:
     proc_dir = Path(f"/proc/{pid}")
     if proc_dir.is_dir():
-        cwd: str | None = None
-        exe: str | None = None
-        try:
-            cwd = os.readlink(proc_dir / "cwd")
-        except OSError:
-            pass
-        try:
-            exe = os.readlink(proc_dir / "exe")
-        except OSError:
-            pass
-        return cwd, exe
+        return read_proc_link(proc_dir / "cwd"), read_proc_link(proc_dir / "exe")
 
     if shutil.which("lsof"):
         try:
@@ -185,8 +212,8 @@ def read_cwd_and_exe(pid: int) -> tuple[str | None, str | None]:
             ).stdout
         except OSError:
             return None, None
-        cwd = None
-        exe = None
+        cwd: str | None = None
+        exe: str | None = None
         cur_fd: str | None = None
         for line in out.splitlines():
             if line.startswith("f"):
@@ -200,14 +227,25 @@ def read_cwd_and_exe(pid: int) -> tuple[str | None, str | None]:
     return None, None
 
 
-def read_safe_env(pid: int) -> list[tuple[str, str]]:
+def read_stdio_targets(pid: int) -> tuple[str | None, str | None]:
+    fd_dir = Path(f"/proc/{pid}/fd")
+    if not fd_dir.is_dir():
+        return None, None
+    stdout_target = read_proc_link(fd_dir / "1")
+    stderr_target = read_proc_link(fd_dir / "2")
+    return stdout_target, stderr_target
+
+
+def read_safe_env(pid: int) -> tuple[list[tuple[str, str]], bool]:
     env_path = Path(f"/proc/{pid}/environ")
     if not env_path.is_file():
-        return []
+        return [], False
     try:
         raw = env_path.read_bytes()
+    except PermissionError:
+        return [], True
     except OSError:
-        return []
+        return [], False
     pairs: list[tuple[str, str]] = []
     allowed = set(SAFE_ENV_KEYS)
     for item in raw.split(b"\0"):
@@ -218,7 +256,53 @@ def read_safe_env(pid: int) -> list[tuple[str, str]]:
         if key in allowed:
             pairs.append((key, val_b.decode("utf-8", errors="replace")))
     pairs.sort(key=lambda pair: SAFE_ENV_KEYS.index(pair[0]))
-    return pairs
+    return pairs, False
+
+
+def read_gpu_usage(target_pids: set[int]) -> list[str]:
+    if not shutil.which("nvidia-smi"):
+        return []
+    try:
+        gpu_map_out = subprocess.run(
+            ["nvidia-smi", "--query-gpu=index,uuid", "--format=csv,noheader"],
+            capture_output=True,
+            text=True,
+            timeout=3,
+            check=False,
+        ).stdout
+        uuid_to_idx: dict[str, str] = {}
+        for line in gpu_map_out.splitlines():
+            parts = [p.strip() for p in line.split(",", 1)]
+            if len(parts) == 2:
+                uuid_to_idx[parts[1]] = parts[0]
+
+        apps_out = subprocess.run(
+            [
+                "nvidia-smi",
+                "--query-compute-apps=pid,gpu_uuid,used_memory",
+                "--format=csv,noheader",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=3,
+            check=False,
+        ).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+
+    hits: list[str] = []
+    for line in apps_out.splitlines():
+        parts = [p.strip() for p in line.split(",")]
+        if len(parts) < 3:
+            continue
+        try:
+            pid = int(parts[0])
+        except ValueError:
+            continue
+        if pid in target_pids:
+            idx = uuid_to_idx.get(parts[1], parts[1])
+            hits.append(f"GPU {idx} (pid {pid}, {parts[2]})")
+    return hits
 
 
 def read_listening_ports(pid: int) -> list[str]:
@@ -258,34 +342,59 @@ def read_listening_ports(pid: int) -> list[str]:
     return ports
 
 
-def print_extra_details(
-    pid: int, *, verbose: bool, show_ports: bool, color: bool
+def print_target_details(
+    proc: ProcInfo,
+    related_pids: set[int],
+    *,
+    show_ports: bool,
+    color: bool,
 ) -> None:
-    if not (verbose or show_ports):
-        return
-    header = colorize("Details:", "1;33", color)
+    label = lambda text: colorize(text, "2", color)  # noqa: E731
+    header = colorize("Target details:", "1;33", color)
     print(f"\n{header}")
-    if verbose:
-        cwd, exe = read_cwd_and_exe(pid)
-        if cwd:
-            print(f"  cwd: {cwd}")
-        if exe:
-            print(f"  exe: {exe}")
-        env_pairs = read_safe_env(pid)
+    print(f"  {label('cmd:')}     {proc.cmd}")
+
+    started = read_start_time(proc.pid)
+    if started:
+        print(f"  {label('started:')} {started} (elapsed {proc.etime})")
+
+    cwd, exe = read_cwd_and_exe(proc.pid)
+    if cwd:
+        print(f"  {label('cwd:')}     {cwd}")
+    if exe:
+        print(f"  {label('exe:')}     {exe}")
+
+    stdout_target, stderr_target = read_stdio_targets(proc.pid)
+    if stdout_target:
+        print(f"  {label('stdout:')}  {stdout_target}")
+    if stderr_target and stderr_target != stdout_target:
+        print(f"  {label('stderr:')}  {stderr_target}")
+    elif stderr_target and stderr_target == stdout_target:
+        print(f"  {label('stderr:')}  (same as stdout)")
+
+    gpu_hits = read_gpu_usage(related_pids)
+    if gpu_hits:
+        print(f"  {label('gpu:')}     {', '.join(gpu_hits)}")
+
+    env_pairs, env_denied = read_safe_env(proc.pid)
+    if env_denied:
+        print(f"  {label('env:')}     (permission denied)")
+    else:
         for key, value in env_pairs:
-            print(f"  env: {key}={value}")
+            print(f"  {label('env:')}     {key}={value}")
+
     if show_ports:
-        ports = read_listening_ports(pid)
+        ports = read_listening_ports(proc.pid)
         if ports:
-            print(f"  ports: {', '.join(ports)}")
+            print(f"  {label('ports:')}   {', '.join(ports)}")
         else:
-            print("  ports: (none)")
+            print(f"  {label('ports:')}   (none)")
 
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="pidtree",
-        description="Show a process's ancestry chain to its entrypoint and descendant tree.",
+        description="Show a process's ancestry chain, descendant tree, and details.",
     )
     parser.add_argument(
         "pid",
@@ -304,13 +413,19 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         "-f",
         "--full",
         action="store_true",
-        help="Do not truncate long command lines.",
+        help="Do not truncate long command lines in the tree.",
+    )
+    parser.add_argument(
+        "-q",
+        "--quiet",
+        action="store_true",
+        help="Show only the tree without the target details block.",
     )
     parser.add_argument(
         "-v",
         "--verbose",
         action="store_true",
-        help="Show cwd, exe, and safe environment variables (if readable).",
+        help="Kept for compatibility (details are now shown by default).",
     )
     parser.add_argument(
         "-p",
@@ -336,6 +451,7 @@ def main(argv: list[str]) -> int:
     color = use_color()
     term_width = shutil.get_terminal_size(fallback=(120, 24)).columns
     ancestors = get_ancestors(args.pid, procs)
+    children = build_children_map(procs)
 
     indent = ""
     for idx, apid in enumerate(ancestors):
@@ -364,8 +480,8 @@ def main(argv: list[str]) -> int:
         )
     )
 
+    related_pids = {args.pid}
     if not args.up:
-        children = build_children_map(procs)
         child_prefix = "" if not ancestors else indent + "   "
         print_descendants(
             args.pid,
@@ -377,13 +493,15 @@ def main(argv: list[str]) -> int:
             term_width=term_width,
             seen={args.pid, *ancestors},
         )
+        related_pids.update(collect_descendants(args.pid, children, {args.pid}))
 
-    print_extra_details(
-        args.pid,
-        verbose=args.verbose,
-        show_ports=args.ports,
-        color=color,
-    )
+    if not args.quiet or args.ports:
+        print_target_details(
+            procs[args.pid],
+            related_pids,
+            show_ports=args.ports,
+            color=color,
+        )
     return 0
 
 
