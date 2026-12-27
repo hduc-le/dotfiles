@@ -32,8 +32,8 @@ bindkey "\e\e[C" forward-word
 # Machine-specific config and secrets (not tracked in git)
 [ -f "$HOME/.zshrc.local" ] && source "$HOME/.zshrc.local"
 
-# Prompt (override PROMPT_COLOR in ~/.zshrc.local, e.g. PROMPT_COLOR=yellow on remotes)
-PROMPT_COLOR="${PROMPT_COLOR:-cyan}"
+# Prompt (override PROMPT_COLOR in ~/.zshrc.local, e.g. PROMPT_COLOR=cyan on local)
+PROMPT_COLOR="${PROMPT_COLOR:-yellow}"
 PROMPT="%F{${PROMPT_COLOR}}%n@%m%f:%F{cyan}%~%f$ "
 RPROMPT='%F{245}[%D{%H:%M:%S %Z}]%f'
 
