@@ -1,0 +1,391 @@
+#!/usr/bin/env python3
+"""Display a process's ancestry chain and descendant tree."""
+
+from __future__ import annotations
+
+import argparse
+from dataclasses import dataclass
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+
+SAFE_ENV_KEYS = (
+    "CUDA_VISIBLE_DEVICES",
+    "SLURM_JOB_ID",
+    "SLURM_JOB_NAME",
+    "SLURM_PROCID",
+    "CONDA_DEFAULT_ENV",
+    "VIRTUAL_ENV",
+    "PWD",
+)
+
+
+@dataclass(frozen=True)
+class ProcInfo:
+    pid: int
+    ppid: int
+    user: str
+    cpu: str
+    mem: str
+    etime: str
+    stat: str
+    cmd: str
+
+
+def use_color() -> bool:
+    return sys.stdout.isatty() and "NO_COLOR" not in os.environ
+
+
+def colorize(text: str, code: str, enabled: bool) -> str:
+    if not enabled:
+        return text
+    return f"\033[{code}m{text}\033[0m"
+
+
+def read_process_table() -> dict[int, ProcInfo]:
+    cmd = [
+        "ps",
+        "-axo",
+        "pid=,ppid=,user=,pcpu=,pmem=,etime=,stat=,args=",
+    ]
+    result = subprocess.run(cmd, capture_output=True, text=True, check=True)
+    procs: dict[int, ProcInfo] = {}
+    for line in result.stdout.splitlines():
+        parts = line.strip().split(None, 7)
+        if len(parts) < 8:
+            continue
+        try:
+            pid = int(parts[0])
+            ppid = int(parts[1])
+        except ValueError:
+            continue
+        procs[pid] = ProcInfo(
+            pid=pid,
+            ppid=ppid,
+            user=parts[2],
+            cpu=parts[3],
+            mem=parts[4],
+            etime=parts[5],
+            stat=parts[6],
+            cmd=parts[7],
+        )
+    return procs
+
+
+def build_children_map(procs: dict[int, ProcInfo]) -> dict[int, list[int]]:
+    children: dict[int, list[int]] = {}
+    for proc in procs.values():
+        if proc.ppid != proc.pid:
+            children.setdefault(proc.ppid, []).append(proc.pid)
+    for pids in children.values():
+        pids.sort()
+    return children
+
+
+def get_ancestors(target: int, procs: dict[int, ProcInfo]) -> list[int]:
+    chain: list[int] = []
+    seen: set[int] = set()
+    cur = procs[target].ppid
+    while cur in procs and cur not in seen and cur > 0:
+        chain.append(cur)
+        seen.add(cur)
+        nxt = procs[cur].ppid
+        if nxt == cur:
+            break
+        cur = nxt
+    chain.reverse()
+    return chain
+
+
+def format_line(
+    prefix: str,
+    proc: ProcInfo,
+    *,
+    is_target: bool,
+    full: bool,
+    color: bool,
+    term_width: int,
+) -> str:
+    meta = f"{proc.pid} {proc.user} {proc.cpu}% {proc.mem}% {proc.etime} [{proc.stat}]"
+    marker = " <-- TARGET" if is_target else ""
+    body = f"{prefix}{meta}  {proc.cmd}{marker}"
+    if not full and term_width > 20 and len(body) > term_width:
+        reserve = len(marker) + 3
+        available = max(term_width - reserve, 20)
+        base = f"{prefix}{meta}  {proc.cmd}"
+        body = f"{base[:available]}...{marker}"
+    if is_target:
+        return colorize(body, "1;36", color)
+    return body
+
+
+def print_descendants(
+    pid: int,
+    procs: dict[int, ProcInfo],
+    children: dict[int, list[int]],
+    prefix: str,
+    *,
+    full: bool,
+    color: bool,
+    term_width: int,
+    seen: set[int],
+) -> None:
+    kids = [c for c in children.get(pid, []) if c in procs and c not in seen]
+    for idx, child in enumerate(kids):
+        seen.add(child)
+        is_last = idx == len(kids) - 1
+        branch = "└─ " if is_last else "├─ "
+        next_prefix = prefix + ("   " if is_last else "│  ")
+        line = format_line(
+            prefix + branch,
+            procs[child],
+            is_target=False,
+            full=full,
+            color=color,
+            term_width=term_width,
+        )
+        print(line)
+        print_descendants(
+            child,
+            procs,
+            children,
+            next_prefix,
+            full=full,
+            color=color,
+            term_width=term_width,
+            seen=seen,
+        )
+
+
+def read_cwd_and_exe(pid: int) -> tuple[str | None, str | None]:
+    proc_dir = Path(f"/proc/{pid}")
+    if proc_dir.is_dir():
+        cwd: str | None = None
+        exe: str | None = None
+        try:
+            cwd = os.readlink(proc_dir / "cwd")
+        except OSError:
+            pass
+        try:
+            exe = os.readlink(proc_dir / "exe")
+        except OSError:
+            pass
+        return cwd, exe
+
+    if shutil.which("lsof"):
+        try:
+            out = subprocess.run(
+                ["lsof", "-a", "-p", str(pid), "-d", "cwd,txt", "-Fn"],
+                capture_output=True,
+                text=True,
+                check=False,
+            ).stdout
+        except OSError:
+            return None, None
+        cwd = None
+        exe = None
+        cur_fd: str | None = None
+        for line in out.splitlines():
+            if line.startswith("f"):
+                cur_fd = line[1:]
+            elif line.startswith("n"):
+                if cur_fd == "cwd" and cwd is None:
+                    cwd = line[1:]
+                elif cur_fd == "txt" and exe is None:
+                    exe = line[1:]
+        return cwd, exe
+    return None, None
+
+
+def read_safe_env(pid: int) -> list[tuple[str, str]]:
+    env_path = Path(f"/proc/{pid}/environ")
+    if not env_path.is_file():
+        return []
+    try:
+        raw = env_path.read_bytes()
+    except OSError:
+        return []
+    pairs: list[tuple[str, str]] = []
+    allowed = set(SAFE_ENV_KEYS)
+    for item in raw.split(b"\0"):
+        if b"=" not in item:
+            continue
+        key_b, val_b = item.split(b"=", 1)
+        key = key_b.decode("utf-8", errors="replace")
+        if key in allowed:
+            pairs.append((key, val_b.decode("utf-8", errors="replace")))
+    pairs.sort(key=lambda pair: SAFE_ENV_KEYS.index(pair[0]))
+    return pairs
+
+
+def read_listening_ports(pid: int) -> list[str]:
+    ports: list[str] = []
+    if shutil.which("ss"):
+        try:
+            out = subprocess.run(
+                ["ss", "-ltnp"],
+                capture_output=True,
+                text=True,
+                check=False,
+            ).stdout
+        except OSError:
+            out = ""
+        pattern = re.compile(rf"\bpid={pid}\b")
+        for line in out.splitlines():
+            if pattern.search(line):
+                cols = line.split()
+                if len(cols) >= 4:
+                    ports.append(cols[3])
+        return ports
+
+    if shutil.which("lsof"):
+        try:
+            out = subprocess.run(
+                ["lsof", "-nP", "-a", "-p", str(pid), "-iTCP", "-sTCP:LISTEN"],
+                capture_output=True,
+                text=True,
+                check=False,
+            ).stdout
+        except OSError:
+            return []
+        for line in out.splitlines()[1:]:
+            cols = line.split()
+            if len(cols) >= 9:
+                ports.append(cols[8])
+    return ports
+
+
+def print_extra_details(
+    pid: int, *, verbose: bool, show_ports: bool, color: bool
+) -> None:
+    if not (verbose or show_ports):
+        return
+    header = colorize("Details:", "1;33", color)
+    print(f"\n{header}")
+    if verbose:
+        cwd, exe = read_cwd_and_exe(pid)
+        if cwd:
+            print(f"  cwd: {cwd}")
+        if exe:
+            print(f"  exe: {exe}")
+        env_pairs = read_safe_env(pid)
+        for key, value in env_pairs:
+            print(f"  env: {key}={value}")
+    if show_ports:
+        ports = read_listening_ports(pid)
+        if ports:
+            print(f"  ports: {', '.join(ports)}")
+        else:
+            print("  ports: (none)")
+
+
+def parse_args(argv: list[str]) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        prog="pidtree",
+        description="Show a process's ancestry chain to its entrypoint and descendant tree.",
+    )
+    parser.add_argument(
+        "pid",
+        nargs="?",
+        type=int,
+        default=os.getppid(),
+        help="Target PID (defaults to the parent shell PID).",
+    )
+    parser.add_argument(
+        "-u",
+        "--up",
+        action="store_true",
+        help="Show only ancestors up to the entrypoint (skip descendants).",
+    )
+    parser.add_argument(
+        "-f",
+        "--full",
+        action="store_true",
+        help="Do not truncate long command lines.",
+    )
+    parser.add_argument(
+        "-v",
+        "--verbose",
+        action="store_true",
+        help="Show cwd, exe, and safe environment variables (if readable).",
+    )
+    parser.add_argument(
+        "-p",
+        "--ports",
+        action="store_true",
+        help="Show listening TCP ports owned by the target PID.",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str]) -> int:
+    args = parse_args(argv)
+    try:
+        procs = read_process_table()
+    except (OSError, subprocess.CalledProcessError) as exc:
+        print(f"pidtree: failed to read process table: {exc}", file=sys.stderr)
+        return 1
+
+    if args.pid not in procs:
+        print(f"pidtree: PID {args.pid} not found", file=sys.stderr)
+        return 1
+
+    color = use_color()
+    term_width = shutil.get_terminal_size(fallback=(120, 24)).columns
+    ancestors = get_ancestors(args.pid, procs)
+
+    indent = ""
+    for idx, apid in enumerate(ancestors):
+        prefix = "" if idx == 0 else indent + "└─ "
+        print(
+            format_line(
+                prefix,
+                procs[apid],
+                is_target=False,
+                full=args.full,
+                color=color,
+                term_width=term_width,
+            )
+        )
+        indent = "" if idx == 0 else indent + "   "
+
+    target_prefix = "" if not ancestors else indent + "└─ "
+    print(
+        format_line(
+            target_prefix,
+            procs[args.pid],
+            is_target=True,
+            full=args.full,
+            color=color,
+            term_width=term_width,
+        )
+    )
+
+    if not args.up:
+        children = build_children_map(procs)
+        child_prefix = "" if not ancestors else indent + "   "
+        print_descendants(
+            args.pid,
+            procs,
+            children,
+            child_prefix,
+            full=args.full,
+            color=color,
+            term_width=term_width,
+            seen={args.pid, *ancestors},
+        )
+
+    print_extra_details(
+        args.pid,
+        verbose=args.verbose,
+        show_ports=args.ports,
+        color=color,
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

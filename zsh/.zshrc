@@ -1,4 +1,5 @@
 export EDITOR='vim'
+export PATH="$HOME/dotfiles/bin:$PATH"
 
 case "$OSTYPE" in
   darwin*)
