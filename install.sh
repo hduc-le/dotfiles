@@ -26,15 +26,22 @@ clone_or_update "z" "https://github.com/agkozak/zsh-z.git"
 clone_or_update "zsh-autosuggestions" "https://github.com/zsh-users/zsh-autosuggestions.git"
 clone_or_update "zsh-syntax-highlighting" "https://github.com/zsh-users/zsh-syntax-highlighting.git"
 
-# Backup existing ~/.zshrc if it is a regular file (not already our symlink)
-if [ -f "$HOME/.zshrc" ] && [ ! -L "$HOME/.zshrc" ]; then
-  backup="$HOME/.zshrc.backup.$(date +%Y%m%d%H%M%S)"
-  cp "$HOME/.zshrc" "$backup"
-  echo "Backed up existing ~/.zshrc to $backup"
-fi
+link_file() {
+  local src="$1"
+  local dest="$2"
 
-ln -sf "$DOTFILES_DIR/zsh/.zshrc" "$HOME/.zshrc"
-echo "Linked ~/.zshrc -> $DOTFILES_DIR/zsh/.zshrc"
+  if [ -f "$dest" ] && [ ! -L "$dest" ]; then
+    backup="${dest}.backup.$(date +%Y%m%d%H%M%S)"
+    cp "$dest" "$backup"
+    echo "Backed up existing $dest to $backup"
+  fi
+
+  ln -sf "$src" "$dest"
+  echo "Linked $dest -> $src"
+}
+
+link_file "$DOTFILES_DIR/zsh/.zshrc" "$HOME/.zshrc"
+link_file "$DOTFILES_DIR/tmux/.tmux.conf" "$HOME/.tmux.conf"
 
 if ! command -v zsh >/dev/null 2>&1; then
   echo "Note: zsh is not installed yet (Ubuntu: sudo apt install zsh; macOS: built-in)."
