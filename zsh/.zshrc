@@ -27,7 +27,7 @@ bindkey "\e\e[C" forward-word
 
 # Prompt
 PROMPT='%F{green}%n@%m%f:%F{cyan}%~%f$ '
-RPROMPT='%F{245}[%D{%H:%M:%S}]%f'
+RPROMPT='%F{245}[%D{%H:%M:%S %Z}]%f'
 
 # Common aliases
 [ -f "$HOME/dotfiles/zsh/aliases.zsh" ] && source "$HOME/dotfiles/zsh/aliases.zsh"
