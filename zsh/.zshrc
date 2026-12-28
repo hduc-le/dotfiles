@@ -33,7 +33,7 @@ bindkey "\e\e[C" forward-word
 [ -f "$HOME/.zshrc.local" ] && source "$HOME/.zshrc.local"
 
 # Prompt (override PROMPT_COLOR in ~/.zshrc.local, e.g. PROMPT_COLOR=cyan on local)
-PROMPT_COLOR="${PROMPT_COLOR:-yellow}"
+PROMPT_COLOR="${PROMPT_COLOR:-75}"
 PROMPT="%F{${PROMPT_COLOR}}%n@%m%f:%F{cyan}%~%f$ "
 RPROMPT='%F{245}[%D{%H:%M:%S %Z}]%f'
 
