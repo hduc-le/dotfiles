@@ -34,8 +34,11 @@ bindkey "\e\e[C" forward-word
 
 # Prompt (override PROMPT_COLOR in ~/.zshrc.local, e.g. PROMPT_COLOR=cyan on local)
 PROMPT_COLOR="${PROMPT_COLOR:-75}"
-PROMPT="%F{${PROMPT_COLOR}}%n@%m%f:%F{cyan}%~%f$ "
+PROMPT="%B%F{${PROMPT_COLOR}}%n@%m%f%b:%F{cyan}%~%f$ "
 RPROMPT='%F{245}[%D{%H:%M:%S %Z}]%f'
 
 # Plugins (loaded last so zsh-syntax-highlighting wraps everything cleanly)
 [ -f "$HOME/dotfiles/zsh/plugins.zsh" ] && source "$HOME/dotfiles/zsh/plugins.zsh"
+
+# opencode
+export PATH=/Users/ducle/.opencode/bin:$PATH
