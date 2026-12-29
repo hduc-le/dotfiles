@@ -39,6 +39,3 @@ RPROMPT='%F{245}[%D{%H:%M:%S %Z}]%f'
 
 # Plugins (loaded last so zsh-syntax-highlighting wraps everything cleanly)
 [ -f "$HOME/dotfiles/zsh/plugins.zsh" ] && source "$HOME/dotfiles/zsh/plugins.zsh"
-
-# opencode
-export PATH=/Users/ducle/.opencode/bin:$PATH
