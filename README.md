@@ -7,10 +7,9 @@ Minimal Zsh setup (no Oh My Zsh) for macOS and Ubuntu/Linux.
 - `zsh/.zshrc`: shared Zsh config (prompt, right-side clock, history, completion, OS-specific defaults)
 - `zsh/aliases.zsh`: shared aliases (`ls`, `ll`, navigation, git, docker, tmux, process, disk usage)
 - `zsh/plugins.zsh`: loads plugins from `~/.zsh/plugins/` (`z`, `fzf`, `zsh-autosuggestions`, `zsh-syntax-highlighting`)
-- `tmux/.tmux.conf`: tmux config (backtick prefix, vi copy mode, OSC52 clipboard, Tokyo Night colors)
+- `tmux/.tmux.conf`: minimal tmux config (backtick prefix, `mouse on`, `extended-keys on`, `v`/`h` splits)
 - `git/.gitconfig`: shared Git defaults and aliases (includes `~/.gitconfig.local`)
 - `bin/pidtree`: cross-platform process ancestry and descendant tree viewer (`pidtree <pid> [-u] [-f] [-v] [-p]`)
-- `keybindings.sh`: terminal keybindings
 - `install.sh`: clones/updates plugins, symlinks `~/.zshrc`, `~/.tmux.conf`, `~/.gitconfig`, and checks `zsh`/`tmux`/`fzf`
 
 ## Setup on a new machine

@@ -23,7 +23,6 @@ autoload -Uz compinit && compinit -u
 
 # Keybindings (emacs mode so Option+Delete/Ctrl+A/Ctrl+E/Ctrl+R work even with EDITOR=vim)
 bindkey -e
-[ -f "$HOME/dotfiles/keybindings.sh" ] && source "$HOME/dotfiles/keybindings.sh"
 bindkey "\e\e[D" backward-word
 bindkey "\e\e[C" forward-word
 bindkey '^[^?' backward-kill-word
