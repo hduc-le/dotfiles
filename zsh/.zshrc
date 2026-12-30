@@ -34,7 +34,7 @@ bindkey "\e\e[C" forward-word
 
 # Prompt (override PROMPT_COLOR in ~/.zshrc.local, e.g. PROMPT_COLOR=cyan on local)
 PROMPT_COLOR="${PROMPT_COLOR:-75}"
-PROMPT="%B%F{${PROMPT_COLOR}}%n@%m%f%b:%F{cyan}%~%f$ "
+PROMPT="%F{${PROMPT_COLOR}}%n@%m%f:%F{cyan}%~%f$ "
 RPROMPT='%F{245}[%D{%H:%M:%S %Z}]%f'
 
 # Plugins (loaded last so zsh-syntax-highlighting wraps everything cleanly)
