@@ -21,10 +21,14 @@ setopt APPEND_HISTORY SHARE_HISTORY HIST_IGNORE_DUPS
 # Tab completion (-u avoids warnings on shared/group-writable cluster directories)
 autoload -Uz compinit && compinit -u
 
-# Keybindings
+# Keybindings (emacs mode so Option+Delete/Ctrl+A/Ctrl+E/Ctrl+R work even with EDITOR=vim)
+bindkey -e
 [ -f "$HOME/dotfiles/keybindings.sh" ] && source "$HOME/dotfiles/keybindings.sh"
 bindkey "\e\e[D" backward-word
 bindkey "\e\e[C" forward-word
+bindkey '^[^?' backward-kill-word
+bindkey '^[^H' backward-kill-word
+bindkey '^[[127;3u' backward-kill-word
 
 # Common aliases
 [ -f "$HOME/dotfiles/zsh/aliases.zsh" ] && source "$HOME/dotfiles/zsh/aliases.zsh"
