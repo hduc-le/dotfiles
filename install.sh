@@ -23,6 +23,7 @@ clone_or_update() {
 }
 
 clone_or_update "z" "https://github.com/agkozak/zsh-z.git"
+clone_or_update "fzf-zsh-plugin" "https://github.com/unixorn/fzf-zsh-plugin.git"
 clone_or_update "zsh-autosuggestions" "https://github.com/zsh-users/zsh-autosuggestions.git"
 clone_or_update "zsh-syntax-highlighting" "https://github.com/zsh-users/zsh-syntax-highlighting.git"
 
